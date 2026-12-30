@@ -11,15 +11,16 @@ from django.db import (
     models,
 )
 from django.db.models import (
-    Count, ExpressionWrapper, F, IntegerField, OuterRef, Q, Subquery,
-    Transform, Value,
+    Count, ExpressionWrapper, F, IntegerField, JSONField, OuterRef, Q,
+    Subquery, Transform, Value,
 )
 from django.db.models.expressions import RawSQL
 from django.db.models.fields.json import (
-    KeyTextTransform, KeyTransform, KeyTransformFactory,
+    HasKey, KeyTextTransform, KeyTransform, KeyTransformFactory,
     KeyTransformTextLookupMixin,
 )
 from django.db.models.functions import Cast
+from django.db.models.sql.where import AND
 from django.test import (
     SimpleTestCase, TestCase, skipIfDBFeature, skipUnlessDBFeature,
 )
@@ -490,6 +491,14 @@ class TestQuerying(TestCase):
                     NullableJSONModel.objects.filter(condition),
                     [expected],
                 )
+
+    def test_has_key_literal_lookup(self):
+        # Lookups cannot be passed to filter() directly on Django 3.2, so add
+        # the HasKey() lookup to the WHERE clause of the query instead.
+        qs = NullableJSONModel.objects.order_by('id')
+        lhs = Cast(Value({'foo': 'bar'}, JSONField()), JSONField())
+        qs.query.where.add(HasKey(lhs.resolve_expression(qs.query), 'foo'), AND)
+        self.assertSequenceEqual(qs, self.objs)
 
     def test_has_key_list(self):
         obj = NullableJSONModel.objects.create(value=[{'a': 1}, {'b': 'x'}])
