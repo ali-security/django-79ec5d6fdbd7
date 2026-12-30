@@ -59,6 +59,7 @@ class FunctionTests(SimpleTestCase):
         self.assertEqual(floatformat(1.5e-15, 20), '0.00000000000000150000')
         self.assertEqual(floatformat(1.5e-15, -20), '0.00000000000000150000')
         self.assertEqual(floatformat(1.00000000000000015, 16), '1.0000000000000002')
+        self.assertEqual(floatformat('1e199'), '1' + '0' * 199)
 
     @override_settings(USE_L10N=True)
     def test_force_grouping(self):
@@ -95,6 +96,51 @@ class FunctionTests(SimpleTestCase):
         self.assertEqual(floatformat(pos_inf), 'inf')
         self.assertEqual(floatformat(neg_inf), '-inf')
         self.assertEqual(floatformat(pos_inf / pos_inf), 'nan')
+        # Strings are returned "as is" in their repr() form.
+        self.assertEqual(floatformat('inf').replace("'", ''), 'inf')
+        self.assertEqual(floatformat('NaN').replace("'", ''), 'NaN')
+
+    def test_too_many_digits_to_render(self):
+        cases = [
+            '1e200',
+            '1E200',
+            '1E10000000000000000',
+            '-1E10000000000000000',
+            '1e10000000000000000',
+            '-1e10000000000000000',
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                self.assertEqual(floatformat(value).replace("'", ''), value)
+
+    def test_too_many_digits_to_render_very_long(self):
+        value = '1' + '0' * 1_000_000
+        # String values are parsed through float() here, so the decimal parts
+        # are never cast to int and the integer string conversion length limit
+        # (CVE-2020-10735) isn't reached, on PyPy either.
+        self.assertEqual(floatformat(value).replace("'", ''), value)
+
+    def test_too_many_digits_to_render_decimal_parsable_repr(self):
+        class ReprWrapper:
+            def __init__(self, value):
+                self.value = value
+
+            def __repr__(self):
+                return self.value
+
+        # Values whose repr() is a number in scientific notation are parsed by
+        # Decimal() directly and must be returned "as is" without rendering
+        # all the digits.
+        cases = [
+            '1e200',
+            '1E10000000000000000',
+            '-1E10000000000000000',
+            '1e10000000000000000',
+            '-1e10000000000000000',
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                self.assertEqual(floatformat(ReprWrapper(value)), value)
 
     def test_float_dunder_method(self):
         class FloatWrapper:
