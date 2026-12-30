@@ -9,9 +9,9 @@ from django.utils.deprecation import RemovedInDjango40Warning
 from django.utils.http import (
     base36_to_int, escape_leading_slashes, http_date, int_to_base36,
     is_safe_url, is_same_domain, parse_etags, parse_http_date, parse_qsl,
-    quote_etag, url_has_allowed_host_and_scheme, urlencode, urlquote,
-    urlquote_plus, urlsafe_base64_decode, urlsafe_base64_encode, urlunquote,
-    urlunquote_plus,
+    quote_etag, split_header_value, url_has_allowed_host_and_scheme,
+    urlencode, urlquote, urlquote_plus, urlsafe_base64_decode,
+    urlsafe_base64_encode, urlunquote, urlunquote_plus,
 )
 
 
@@ -291,6 +291,41 @@ class IsSameDomainTests(unittest.TestCase):
             ('foo.example.com:8888', ''),
         ):
             self.assertIs(is_same_domain(*pair), False)
+
+
+class SplitHeaderValueTests(unittest.TestCase):
+    def test_basic(self):
+        tests = [
+            ('', []),
+            ('no-store', ['no-store']),
+            ('no-store, max-age=0', ['no-store', 'max-age=0']),
+            # Trailing/leading commas from header concatenation.
+            ('no-store,', ['no-store']),
+            (',no-store', ['no-store']),
+            # Whitespace around tokens.
+            (' no-store , max-age=0 ', ['no-store', 'max-age=0']),
+            # Semicolons are not separators with the default sep.
+            ('text/html; charset=utf-8', ['text/html; charset=utf-8']),
+            ('a; b, c; d', ['a; b', 'c; d']),
+        ]
+        for value, expected in tests:
+            with self.subTest(value=value):
+                self.assertEqual(list(split_header_value(value)), expected)
+
+    def test_custom_sep(self):
+        tests = [
+            ('', []),
+            ('text/html', ['text/html']),
+            ('text/html; charset=utf-8', ['text/html', 'charset=utf-8']),
+            # Trailing/leading separators.
+            ('text/html;', ['text/html']),
+            (';text/html', ['text/html']),
+            # Whitespace around tokens.
+            (' text/html ; charset=utf-8 ', ['text/html', 'charset=utf-8']),
+        ]
+        for value, expected in tests:
+            with self.subTest(value=value):
+                self.assertEqual(list(split_header_value(value, sep=';')), expected)
 
 
 class ETagProcessingTests(unittest.TestCase):
