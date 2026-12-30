@@ -232,6 +232,24 @@ class BaseModelBackendTest:
         self.assertEqual(CountingMD5PasswordHasher.calls, 1)
 
     @override_settings(PASSWORD_HASHERS=['auth_tests.test_auth_backends.CountingMD5PasswordHasher'])
+    def test_authentication_timing_unusable_password(self):
+        """
+        Hasher is run once for a user with an unusable password, as for a
+        nonexistent user (CVE-2024-39329).
+        """
+        self.user.set_unusable_password()
+        self.user.save()
+
+        CountingMD5PasswordHasher.calls = 0
+        username = getattr(self.user, self.UserModel.USERNAME_FIELD)
+        self.assertIsNone(authenticate(username=username, password='test'))
+        self.assertEqual(CountingMD5PasswordHasher.calls, 1)
+
+        CountingMD5PasswordHasher.calls = 0
+        self.assertIsNone(authenticate(username='no_such_user', password='test'))
+        self.assertEqual(CountingMD5PasswordHasher.calls, 1)
+
+    @override_settings(PASSWORD_HASHERS=['auth_tests.test_auth_backends.CountingMD5PasswordHasher'])
     def test_authentication_without_credentials(self):
         CountingMD5PasswordHasher.calls = 0
         for credentials in (
