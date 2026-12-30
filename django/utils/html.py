@@ -232,6 +232,16 @@ def smart_urlquote(url):
     return urlunsplit((scheme, netloc, path, query, fragment))
 
 
+class CountsDict(dict):
+    def __init__(self, *args, word, **kwargs):
+        super().__init__(*args, *kwargs)
+        self.word = word
+
+    def __missing__(self, key):
+        self[key] = self.word.count(key)
+        return self[key]
+
+
 @keep_lazy_text
 def urlize(text, trim_url_limit=None, nofollow=False, autoescape=False):
     """
@@ -261,31 +271,59 @@ def urlize(text, trim_url_limit=None, nofollow=False, autoescape=False):
         Trim trailing and wrapping punctuation from `middle`. Return the items
         of the new state.
         """
+        wrapping_punctuation_openings = ''.join(dict(WRAPPING_PUNCTUATION).keys())
+        trailing_punctuation_chars_no_semicolon = TRAILING_PUNCTUATION_CHARS.replace(';', '')
+        trailing_punctuation_chars_has_semicolon = ';' in TRAILING_PUNCTUATION_CHARS
+
+        # Strip all opening wrapping punctuation.
+        word = middle
+        middle = word.lstrip(wrapping_punctuation_openings)
+        lead += word[:len(word) - len(middle)]
+
         # Continue trimming until middle remains unchanged.
         trimmed_something = True
-        while trimmed_something:
+        counts = CountsDict(word=middle)
+        while trimmed_something and middle:
             trimmed_something = False
             # Trim wrapping punctuation.
             for opening, closing in WRAPPING_PUNCTUATION:
-                if middle.startswith(opening):
-                    middle = middle[len(opening):]
-                    lead += opening
-                    trimmed_something = True
-                # Keep parentheses at the end only if they're balanced.
-                if (middle.endswith(closing) and
-                        middle.count(closing) == middle.count(opening) + 1):
-                    middle = middle[:-len(closing)]
-                    trail = closing + trail
-                    trimmed_something = True
-            # Trim trailing punctuation (after trimming wrapping punctuation,
-            # as encoded entities contain ';'). Unescape entities to avoid
-            # breaking them by removing ';'.
-            middle_unescaped = html.unescape(middle)
-            stripped = middle_unescaped.rstrip(TRAILING_PUNCTUATION_CHARS)
-            if middle_unescaped != stripped:
-                trail = middle[len(stripped):] + trail
-                middle = middle[:len(stripped) - len(middle_unescaped)]
+                if counts[opening] < counts[closing]:
+                    rstripped = middle.rstrip(closing)
+                    if rstripped != middle:
+                        strip = counts[closing] - counts[opening]
+                        trail = middle[-strip:]
+                        middle = middle[:-strip]
+                        trimmed_something = True
+                        counts[closing] -= strip
+
+            rstripped = middle.rstrip(trailing_punctuation_chars_no_semicolon)
+            if rstripped != middle:
+                trail = middle[len(rstripped):] + trail
+                middle = rstripped
                 trimmed_something = True
+
+            if trailing_punctuation_chars_has_semicolon and middle.endswith(';'):
+                # Only strip if not part of an HTML entity.
+                amp = middle.rfind('&')
+                if amp == -1:
+                    can_strip = True
+                else:
+                    potential_entity = middle[amp:]
+                    escaped = html.unescape(potential_entity)
+                    can_strip = (escaped == potential_entity) or escaped.endswith(';')
+
+                if can_strip:
+                    rstripped = middle.rstrip(';')
+                    amount_stripped = len(middle) - len(rstripped)
+                    if amp > -1 and amount_stripped > 1:
+                        # Leave a trailing semicolon as might be an entity.
+                        trail = middle[len(rstripped) + 1:] + trail
+                        middle = rstripped + ';'
+                    else:
+                        trail = middle[len(rstripped):] + trail
+                        middle = rstripped
+                    trimmed_something = True
+
         return lead, middle, trail
 
     def is_email_simple(value):
