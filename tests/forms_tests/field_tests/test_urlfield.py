@@ -1,4 +1,7 @@
+from unittest import mock
+
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.forms import URLField
 from django.test import SimpleTestCase
 
@@ -161,3 +164,118 @@ class URLFieldTest(FormFieldAssertionsMixin, SimpleTestCase):
         msg = "__init__() got multiple values for keyword argument 'strip'"
         with self.assertRaisesMessage(TypeError, msg):
             URLField(strip=False)
+
+    def test_urlfield_clean(self):
+        f = URLField()
+        tests = [
+            # IPv6 without scheme.
+            ('[12:34::3a53]/', 'http://[12:34::3a53]/'),
+            # IDN domain without scheme but with port.
+            ('ñandú.es:8080/', 'http://ñandú.es:8080/'),
+            # Scheme-relative.
+            ('//example.com', 'http://example.com'),
+            ('//example.com/path', 'http://example.com/path'),
+            # Whitespace stripped.
+            ('\t\n//example.com  \n\t\n', 'http://example.com'),
+            ('\t\nhttp://example.com  \n\t\n', 'http://example.com'),
+        ]
+        for url, expected in tests:
+            with self.subTest(url=url):
+                self.assertEqual(f.clean(url), expected)
+
+    def test_urlfield_clean_invalid(self):
+        f = URLField()
+        tests = [
+            # Scheme prepend yields a structurally invalid URL.
+            '////]@N.AN',
+            # Scheme prepend yields an empty hostname.
+            '#@A.bO',
+            # Known problematic unicode chars.
+            'http://' + '¾' * 200,
+            # Non-ASCII character before the first colon.
+            '¾:example.com',
+            # ASCII digit before the first colon.
+            '1http://example.com',
+            # Empty scheme.
+            '://example.com',
+            ':example.com',
+        ]
+        msg = "'Enter a valid URL.'"
+        for value in tests:
+            with self.subTest(value=value):
+                with self.assertRaisesMessage(ValidationError, msg):
+                    f.clean(value)
+
+    def test_urlfield_clean_no_unicode_normalization(self):
+        """
+        URLField.to_python() doesn't use urlsplit(), which performs NFKC
+        normalization of non-ASCII netlocs (slow on Windows for large inputs).
+        Overly long values are rejected by URLValidator before splitting.
+        """
+        f = URLField()
+        value = 'http://' + '¾' * 10000
+        with mock.patch('unicodedata.normalize', side_effect=AssertionError('NFKC normalization')):
+            self.assertEqual(f.to_python(value), value)
+            self.assertEqual(f.to_python('¾' * 10000), 'http://' + '¾' * 10000)
+            with self.assertRaisesMessage(ValidationError, "'Enter a valid URL.'"):
+                f.clean(value)
+
+    def test_urlfield_assume_scheme_when_colons(self):
+        f = URLField()
+        tests = [
+            # Port number.
+            ('http://example.com:8080/', 'http://example.com:8080/'),
+            ('https://example.com:443/path', 'https://example.com:443/path'),
+            # Userinfo with password.
+            ('http://user:pass@example.com', 'http://user:pass@example.com'),
+            (
+                'http://user:pass@example.com:8080/',
+                'http://user:pass@example.com:8080/',
+            ),
+            # Colon in path segment.
+            ('http://example.com/path:segment', 'http://example.com/path:segment'),
+            ('http://example.com/a:b/c:d', 'http://example.com/a:b/c:d'),
+            # Colon in query string.
+            ('http://example.com/?key=val:ue', 'http://example.com/?key=val:ue'),
+            # Colon in fragment.
+            ('http://example.com/#section:1', 'http://example.com/#section:1'),
+            # IPv6 -- multiple colons in host.
+            ('http://[::1]/', 'http://[::1]/'),
+            ('http://[2001:db8::1]/', 'http://[2001:db8::1]/'),
+            ('http://[2001:db8::1]:8080/', 'http://[2001:db8::1]:8080/'),
+            # Colons across multiple components.
+            (
+                'http://user:pass@example.com:8080/path:x?q=a:b#id:1',
+                'http://user:pass@example.com:8080/path:x?q=a:b#id:1',
+            ),
+            # FTP with port and userinfo.
+            (
+                'ftp://user:pass@ftp.example.com:21/file',
+                'ftp://user:pass@ftp.example.com:21/file',
+            ),
+            (
+                'ftps://user:pass@ftp.example.com:990/',
+                'ftps://user:pass@ftp.example.com:990/',
+            ),
+            # Scheme-relative URLs, starts with "//".
+            ('//example.com:8080/path', 'http://example.com:8080/path'),
+            ('//user:pass@example.com/', 'http://user:pass@example.com/'),
+        ]
+        for value, expected in tests:
+            with self.subTest(value=value):
+                self.assertEqual(f.clean(value), expected)
+
+    def test_custom_validator_longer_max_length(self):
+        class CustomLongURLValidator(URLValidator):
+            max_length = 4096
+
+        class CustomURLField(URLField):
+            default_validators = [CustomLongURLValidator()]
+
+        field = CustomURLField()
+        # A URL with 4096 chars is valid given the custom validator.
+        prefix = 'https://example.com/'
+        url = prefix + 'a' * (4096 - len(prefix))
+        self.assertEqual(len(url), 4096)
+        # No ValidationError is raised.
+        field.clean(url)
