@@ -1,8 +1,12 @@
+import io
 import os
+import shutil
 import stat
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 
 from django.core.exceptions import SuspiciousOperation
 from django.test import SimpleTestCase
@@ -87,3 +91,41 @@ class TestArchiveInvalid(SimpleTestCase):
             with self.subTest(entry), tempfile.TemporaryDirectory() as tmpdir:
                 with self.assertRaisesMessage(SuspiciousOperation, msg % invalid_path):
                     archive.extract(os.path.join(archives_dir, entry), tmpdir)
+
+    def test_extract_function_traversal_startswith(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = os.path.abspath(tmpdir)
+            tarfile_handle = tempfile.NamedTemporaryFile(suffix='.zip', delete=False)
+            tar_path = tarfile_handle.name
+            tarfile_handle.close()
+            self.addCleanup(os.remove, tar_path)
+
+            malicious_member = os.path.join(base + 'abc', 'evil.txt')
+            with zipfile.ZipFile(tar_path, 'w') as zf:
+                zf.writestr(malicious_member, 'evil\n')
+                zf.writestr('test.txt', 'data\n')
+
+            with self.assertRaisesMessage(SuspiciousOperation, 'Archive contains invalid path'):
+                archive.extract(tar_path, base)
+
+    def test_extract_function_traversal_startswith_tar_relative(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = os.path.abspath(tmpdir)
+            tarfile_handle = tempfile.NamedTemporaryFile(suffix='.tar', delete=False)
+            tar_path = tarfile_handle.name
+            tarfile_handle.close()
+            self.addCleanup(os.remove, tar_path)
+
+            sibling = base + 'abc'
+            self.addCleanup(shutil.rmtree, sibling, ignore_errors=True)
+            malicious_member = '../%sabc/evil.txt' % os.path.basename(base)
+            with tarfile.open(tar_path, 'w') as tf:
+                for name in (malicious_member, 'test.txt'):
+                    data = b'evil\n'
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tf.addfile(info, io.BytesIO(data))
+
+            with self.assertRaisesMessage(SuspiciousOperation, 'Archive contains invalid path'):
+                archive.extract(tar_path, base)
+            self.assertFalse(os.path.exists(os.path.join(sibling, 'evil.txt')))
