@@ -353,10 +353,29 @@ class AdminSplitDateTimeWidgetTest(SimpleTestCase):
 class AdminURLWidgetTest(SimpleTestCase):
     def test_get_context_validates_url(self):
         w = widgets.AdminURLFieldWidget()
-        for invalid in ['', '/not/a/full/url/', 'javascript:alert("Danger XSS!")']:
+        for invalid in [
+            '',
+            '/not/a/full/url/',
+            'javascript:alert("Danger XSS!")',
+            'http://' + '한.글.' * 1_000_000 + 'com',
+        ]:
             with self.subTest(url=invalid):
                 self.assertFalse(w.get_context('name', invalid, {})['url_valid'])
         self.assertTrue(w.get_context('name', 'http://example.com', {})['url_valid'])
+
+    def test_get_context_invalid_url_not_quoted(self):
+        w = widgets.AdminURLFieldWidget()
+        for invalid in [
+            '/not/a/full/url/',
+            'javascript:alert("Danger XSS!")',
+            'http://' + '한.글.' * 1_000_000 + 'com',
+        ]:
+            with self.subTest(url=invalid):
+                self.assertEqual(w.get_context('name', invalid, {})['widget']['href'], '')
+        self.assertEqual(
+            w.get_context('name', 'http://example.com', {})['widget']['href'],
+            'http://example.com',
+        )
 
     def test_render(self):
         w = widgets.AdminURLFieldWidget()
